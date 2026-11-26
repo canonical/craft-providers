@@ -181,9 +181,11 @@ def _create_instance(  # noqa: PLR0912, PLR0913, PLR0915, too many branches/argu
             except BaseException:
                 config_timer.stop()
                 # Best-effort cleanup: don't let a failure here mask the
-                # original setup error.
+                # original setup error. Delete rather than stop, because stop()
+                # marks the instance as FINISHED and a half-configured instance
+                # would then be reused as if it were ready.
                 with contextlib.suppress(Exception):
-                    base_instance.stop()
+                    base_instance.delete()
                 raise
             else:
                 config_timer.stop()
@@ -242,9 +244,11 @@ def _create_instance(  # noqa: PLR0912, PLR0913, PLR0915, too many branches/argu
             except BaseException:
                 config_timer.stop()
                 # Best-effort cleanup: don't let a failure here mask the
-                # original setup error.
+                # original setup error. Delete rather than stop, because stop()
+                # marks the instance as FINISHED and a half-configured instance
+                # would then be reused as if it were ready.
                 with contextlib.suppress(Exception):
-                    instance.stop()
+                    instance.delete()
                 raise
             else:
                 config_timer.stop()
