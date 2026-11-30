@@ -54,6 +54,19 @@ def test_provider_error_with_all():
     assert str(error) == "test brief\ntest details\ntest resolution"
 
 
+def test_network_error():
+    error = errors.NetworkError()
+
+    assert error.brief == (
+        "A network related operation failed in a context of no network access."
+    )
+    assert error.resolution == (
+        "Verify that the environment has internet connectivity; see "
+        "https://documentation.ubuntu.com/craft-providers/latest/"
+        "explanation/network-errors/ for further reference."
+    )
+
+
 def test_details_from_called_process_error():
     error = subprocess.CalledProcessError(
         -1, ["test-command", "flags", "quote$me"], "test stdout", "test stderr"
