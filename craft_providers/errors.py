@@ -128,7 +128,7 @@ class NetworkError(ProviderError):
 
     def __init__(self) -> None:
         brief = "A network related operation failed in a context of no network access."
-        url = "https://canonical-craft-providers.readthedocs-hosted.com/en/latest/explanation/"
+        url = "https://documentation.ubuntu.com/craft-providers/latest/explanation/network-errors/"
         resolution = (
             "Verify that the environment has internet connectivity; "
             f"see {url} for further reference."

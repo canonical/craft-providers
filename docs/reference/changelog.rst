@@ -8,7 +8,10 @@ Bug fixes:
 
 - Recover from LXD instance launches that fail with a ``forkstart`` error by
   retrying the start of the created instance, with up to 3 start attempts.
-  
+- Fix the documentation link in the ``NetworkError`` resolution message, which
+  pointed to a page that no longer exists. Network troubleshooting now has its own
+  :ref:`page <network-error>`.
+
 .. _release-3.8.2:
 
 3.8.2 (2026-11-23)
