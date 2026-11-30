@@ -296,7 +296,7 @@ class LXDInstance(Executor):
         """
         return cast(
             bool,
-            self._client.instances.exists(self.instance_name),  # ty: ignore[missing-attribute]
+            self._client.instances.exists(self.instance_name),
         )
 
     def _get_disk_devices(self) -> dict[str, Any]:
