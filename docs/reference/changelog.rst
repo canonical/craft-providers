@@ -8,6 +8,10 @@ Bug fixes:
 
 - Recover from LXD instance launches that fail with a ``forkstart`` error by
   retrying the start of the created instance, with up to 3 start attempts.
+- Retry LXD instance launches on transient remote image download failures, with
+  up to 3 attempts.
+- Retry Ubuntu Pro subscription attachment and service configuration in LXD
+  instances on transient failures, with up to 3 attempts.
 
 .. _release-3.8.2:
 
