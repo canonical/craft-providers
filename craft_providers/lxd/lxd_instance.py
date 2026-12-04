@@ -27,6 +27,7 @@ import pathlib
 import shutil
 import subprocess
 import tempfile
+import time
 import warnings
 from typing import TYPE_CHECKING, Any, cast
 
@@ -51,6 +52,26 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 PRO_SERVICES_YAML = pathlib.PurePosixPath("/root/pro-services.yaml")
+PRO_MAX_RETRIES = 3
+PRO_RETRY_BACKOFF = 2.0
+
+
+def _is_transient_pro_api_error(error: subprocess.CalledProcessError) -> bool:
+    """Return True if a ``pro api`` error indicates a transient connectivity failure."""
+    stdout = error.stdout
+    if isinstance(stdout, bytes):
+        stdout = stdout.decode(errors="replace")
+    if isinstance(stdout, str):
+        try:
+            payload = json.loads(stdout)
+        except json.JSONDecodeError:
+            return False
+        if isinstance(payload, dict):
+            return any(
+                isinstance(err, dict) and err.get("code") == "connectivity-error"
+                for err in payload.get("errors", [])
+            )
+    return False
 
 
 class LXDInstance(Executor):
@@ -783,29 +804,69 @@ class LXDInstance(Executor):
             file_mode="0775",
         )
         try:
-            proc = self.execute_run(
-                ["pro", "auto-attach"],
-                capture_output=True,
-                check=False,
-            )
+            for attempt in range(1, PRO_MAX_RETRIES + 1):
+                proc = self.execute_run(
+                    ["pro", "auto-attach"],
+                    capture_output=True,
+                    check=False,
+                )
 
-            if proc.returncode == 0:
+                if proc.returncode == 0:
+                    logger.debug(
+                        "Managed instance successfully attached to a Pro subscription."
+                    )
+                    return
+                if proc.returncode == 2:  # noqa: PLR2004 (magic-value-comparison)
+                    logger.debug(
+                        f"Instance {self.instance_name!r} is already attached to a Pro subscription."
+                    )
+                    return
+
                 logger.debug(
-                    "Managed instance successfully attached to a Pro subscription."
+                    "Failed to attach Pro subscription (attempt %d/%d, rc=%d): stdout=%s stderr=%s",
+                    attempt,
+                    PRO_MAX_RETRIES,
+                    proc.returncode,
+                    proc.stdout,
+                    proc.stderr,
                 )
-            elif proc.returncode == 2:  # noqa: PLR2004 (magic-value-comparison)
-                logger.debug(
-                    f"Instance {self.instance_name!r} is already attached to a Pro subscription."
-                )
-            else:
-                logger.debug("Failed to attach Pro subscription: %s", proc.stdout)
-                raise LXDError(
-                    brief=f"Failed to attach {self.instance_name!r} to a Pro subscription."
-                )
+                # 127 means the `pro` binary is missing; retrying will not help.
+                if proc.returncode == 127 or attempt >= PRO_MAX_RETRIES:  # noqa: PLR2004
+                    raise LXDError(
+                        brief=f"Failed to attach {self.instance_name!r} to a Pro subscription."
+                    )
+                time.sleep(PRO_RETRY_BACKOFF * attempt)
         finally:
             self.execute_run(
                 ["rm", "-f", "/usr/local/bin/cloud-id"], capture_output=True, check=True
             )
+
+    def _run_pro_api_with_retry(
+        self, command: list[str], *, error_brief: str
+    ) -> subprocess.CompletedProcess[Any]:
+        """Run a ``pro api`` command, retrying transient connectivity errors."""
+        for attempt in range(1, PRO_MAX_RETRIES + 1):
+            try:
+                return self.execute_run(
+                    command,
+                    capture_output=True,
+                    check=True,
+                )
+            except subprocess.CalledProcessError as error:  # noqa: PERF203
+                if attempt < PRO_MAX_RETRIES and _is_transient_pro_api_error(error):
+                    logger.debug(
+                        "Transient Pro API failure (attempt %d/%d), retrying: %s",
+                        attempt,
+                        PRO_MAX_RETRIES,
+                        error.stdout,
+                    )
+                    time.sleep(PRO_RETRY_BACKOFF * attempt)
+                    continue
+                raise LXDError(
+                    brief=error_brief,
+                    details=details_from_called_process_error(error),
+                ) from error
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def enable_pro_service(self, services: Iterable[str]) -> None:
         """Enable a Pro service on the instance.
@@ -814,17 +875,10 @@ class LXDInstance(Executor):
 
         :raises LXDError: On unexpected error.
         """
-        try:
-            proc = self.execute_run(
-                ["pro", "api", "u.pro.status.enabled_services.v1"],
-                capture_output=True,
-                check=True,
-            )
-        except subprocess.CalledProcessError as error:
-            raise LXDError(
-                brief=f"Failed to query enabled Pro services on {self.instance_name!r}.",
-                details=details_from_called_process_error(error),
-            ) from error
+        proc = self._run_pro_api_with_retry(
+            ["pro", "api", "u.pro.status.enabled_services.v1"],
+            error_brief=f"Failed to query enabled Pro services on {self.instance_name!r}.",
+        )
 
         try:
             data = json.loads(proc.stdout)
@@ -851,43 +905,29 @@ class LXDInstance(Executor):
 
         for service in sorted(services_to_enable):
             logger.debug("Enabling Pro service '%s'", service)
-            try:
-                self.execute_run(
-                    [
-                        "pro",
-                        "api",
-                        "u.pro.services.enable.v1",
-                        "--data",
-                        json.dumps({"service": service}),
-                    ],
-                    capture_output=True,
-                    check=True,
-                )
-            except subprocess.CalledProcessError as error:
-                raise LXDError(
-                    brief=f"Failed to enable Pro service {service!r} on instance {self.instance_name!r}.",
-                    details=details_from_called_process_error(error),
-                ) from error
+            self._run_pro_api_with_retry(
+                [
+                    "pro",
+                    "api",
+                    "u.pro.services.enable.v1",
+                    "--data",
+                    json.dumps({"service": service}),
+                ],
+                error_brief=f"Failed to enable Pro service {service!r} on instance {self.instance_name!r}.",
+            )
 
         for service in sorted(services_to_disable):
             logger.debug("Disabling Pro service '%s'", service)
-            try:
-                self.execute_run(
-                    [
-                        "pro",
-                        "api",
-                        "u.pro.services.disable.v1",
-                        "--data",
-                        json.dumps({"service": service}),
-                    ],
-                    capture_output=True,
-                    check=True,
-                )
-            except subprocess.CalledProcessError as error:
-                raise LXDError(
-                    brief=f"Failed to disable Pro service {service!r} on instance {self.instance_name!r}.",
-                    details=details_from_called_process_error(error),
-                ) from error
+            self._run_pro_api_with_retry(
+                [
+                    "pro",
+                    "api",
+                    "u.pro.services.disable.v1",
+                    "--data",
+                    json.dumps({"service": service}),
+                ],
+                error_brief=f"Failed to disable Pro service {service!r} on instance {self.instance_name!r}.",
+            )
 
     @property
     def pro_services(self) -> set[str]:
