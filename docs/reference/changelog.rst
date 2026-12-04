@@ -43,16 +43,44 @@ New features:
 
 For a complete list of commits, check out the `3.8.0`_ release on GitHub.
 
-.. _release-3.7.1:
+.. _release-3.7.4:
 
-3.7.2 (2026-11-23)
+3.7.4 (2026-11-25)
 ------------------
+
+Bug fixes:
+
+- Recover from LXD instance launches that fail with a ``forkstart`` error by
+  retrying the start of the created instance, with up to 3 start attempts.
+- Retry LXD instance starts and restarts that fail with a ``forkstart`` error, with up
+  to 3 attempts.
+- Stop the LXD instance and its timer when ``base_configuration.setup()`` raises an
+  error (`#996 <https://github.com/canonical/craft-providers/pull/996>`_).
+- Log stdout and stderr of successful commands executed in the base at debug level
+  (`#951 <https://github.com/canonical/craft-providers/pull/951>`_).
+
+.. _release-3.7.3:
+
+3.7.3 (2026-11-23)
+------------------
+
+Re-release of what was intended for 3.7.2 (``3.7.2`` was accidentally tagged on the
+``3.7.1`` commit).
 
 Bug fixes:
 
 - Disable AppArmor DFA differential encoding on Focal and earlier bases to allow
   ``snapd`` and snaps to run on Linux 7.0+ host kernels
   (`LP: #2174837 <https://bugs.launchpad.net/ubuntu/+source/linux/+bug/2174837>`_).
+
+.. _release-3.7.2:
+
+3.7.2 (2026-11-23)
+------------------
+
+No changes from 3.7.1 (tagged on the ``3.7.1`` commit by mistake).
+
+.. _release-3.7.1:
 
 3.7.1 (2026-07-02)
 ------------------
