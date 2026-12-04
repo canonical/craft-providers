@@ -227,7 +227,6 @@ exclude_patterns = [
     "reuse",
 
     ".venv",
-    "venv",
 
     # These axes were empty, so hide their scaffolding for now
     "tutorials",
