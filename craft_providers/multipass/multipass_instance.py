@@ -355,7 +355,7 @@ class MultipassInstance(Executor):
         """
         info = self._get_info()
 
-        return info.get("state") == "Running"
+        return info.get("state") in ("Running", "Delayed Shutdown")
 
     def launch(
         self,
