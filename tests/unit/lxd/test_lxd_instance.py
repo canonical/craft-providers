@@ -30,7 +30,7 @@ import pylxd
 import pytest
 import yaml
 from craft_providers import errors
-from craft_providers.lxd import LXC, LXDError, LXDInstance
+from craft_providers.lxd import LXC, LXDError, LXDInstance, lxd_instance
 from craft_providers.lxd.lxd_instance_status import (
     LXDInstanceState,
     ProviderInstanceStatus,
@@ -1282,10 +1282,10 @@ def test_attach_pro_subscription_success(mock_lxc, instance):
     ]
 
 
-def test_attach_pro_subscription_failed(mock_lxc, instance):
+def test_attach_pro_subscription_failed(mock_lxc, instance, mock_instant_sleep):
     mock_lxc.exec.side_effect = [
         mock.Mock(returncode=0),
-        mock.Mock(returncode=1),
+        *[mock.Mock(returncode=1) for _ in range(lxd_instance.PRO_MAX_RETRIES)],
         mock.Mock(returncode=0),
     ]
 
@@ -1293,7 +1293,28 @@ def test_attach_pro_subscription_failed(mock_lxc, instance):
 
     with pytest.raises(LXDError, match=expected):
         instance.attach_pro_subscription()
-    assert len(mock_lxc.exec.mock_calls) == 3
+    assert len(mock_lxc.exec.mock_calls) == 2 + lxd_instance.PRO_MAX_RETRIES
+    assert mock_instant_sleep.sleep.mock_calls == [
+        call(lxd_instance.PRO_RETRY_BACKOFF * n)
+        for n in range(1, lxd_instance.PRO_MAX_RETRIES)
+    ]
+
+
+@pytest.mark.parametrize("final_rc", [0, 2])
+def test_attach_pro_subscription_retry_then_success(
+    mock_lxc, instance, mock_instant_sleep, final_rc
+):
+    mock_lxc.exec.side_effect = [
+        mock.Mock(returncode=0),
+        mock.Mock(returncode=1, stdout=b"Failed to attach machine.", stderr=b""),
+        mock.Mock(returncode=final_rc),
+        mock.Mock(returncode=0),
+    ]
+
+    instance.attach_pro_subscription()
+
+    assert len(mock_lxc.exec.mock_calls) == 4
+    assert mock_instant_sleep.sleep.mock_calls == [call(lxd_instance.PRO_RETRY_BACKOFF)]
 
 
 def test_attach_pro_subscription_already_attached(mock_lxc, instance):
@@ -1302,7 +1323,7 @@ def test_attach_pro_subscription_already_attached(mock_lxc, instance):
     assert len(mock_lxc.mock_calls) == 4
 
 
-def test_attach_pro_subscription_process_error(mock_lxc, instance):
+def test_attach_pro_subscription_process_error(mock_lxc, instance, mock_instant_sleep):
     mock_lxc.exec.side_effect = [
         mock.Mock(returncode=0),
         mock.Mock(returncode=127),
@@ -1314,6 +1335,7 @@ def test_attach_pro_subscription_process_error(mock_lxc, instance):
     with pytest.raises(LXDError, match=expected):
         instance.attach_pro_subscription()
     assert len(mock_lxc.exec.mock_calls) == 3
+    mock_instant_sleep.sleep.assert_not_called()
 
 
 def test_enable_pro_service_success(mock_lxc, instance):
@@ -1413,7 +1435,7 @@ def test_enable_pro_service_disables_others(mock_lxc, instance):
     ]
 
 
-def test_enable_pro_service_failed(mock_lxc, instance):
+def test_enable_pro_service_failed(mock_lxc, instance, mock_instant_sleep):
     mock_lxc.exec.side_effect = [
         mock.Mock(
             returncode=0,
@@ -1428,6 +1450,56 @@ def test_enable_pro_service_failed(mock_lxc, instance):
 
     with pytest.raises(LXDError, match=expected):
         instance.enable_pro_service(["invalid"])
+    mock_instant_sleep.sleep.assert_not_called()
+
+
+def test_enable_pro_service_transient_error_then_success(
+    mock_lxc, instance, mock_instant_sleep
+):
+    connectivity_error = subprocess.CalledProcessError(
+        1,
+        ["pro", "api", "u.pro.services.enable.v1"],
+        output=b'{"errors": [{"code": "connectivity-error"}], "result": "failure"}',
+    )
+    mock_lxc.exec.side_effect = [
+        mock.Mock(
+            returncode=0,
+            stdout=b'{"result": "success", "data": {"attributes": {"enabled_services":[]}}}',
+        ),
+        connectivity_error,
+        mock.Mock(returncode=0),
+    ]
+
+    instance.enable_pro_service(["fips-updates"])
+
+    assert len(mock_lxc.exec.mock_calls) == 3
+    assert mock_instant_sleep.sleep.mock_calls == [call(lxd_instance.PRO_RETRY_BACKOFF)]
+
+
+def test_enable_pro_service_transient_error_exhausted(
+    mock_lxc, instance, mock_instant_sleep
+):
+    connectivity_error = subprocess.CalledProcessError(
+        1,
+        ["pro", "api", "u.pro.services.enable.v1"],
+        output=b'{"errors": [{"code": "connectivity-error"}], "result": "failure"}',
+    )
+    mock_lxc.exec.side_effect = [
+        mock.Mock(
+            returncode=0,
+            stdout=b'{"result": "success", "data": {"attributes": {"enabled_services":[]}}}',
+        ),
+        *[connectivity_error for _ in range(lxd_instance.PRO_MAX_RETRIES)],
+    ]
+
+    expected = f"Failed to enable Pro service 'fips-updates' on instance {instance.instance_name!r}"
+    with pytest.raises(LXDError, match=expected):
+        instance.enable_pro_service(["fips-updates"])
+    assert len(mock_lxc.exec.mock_calls) == 1 + lxd_instance.PRO_MAX_RETRIES
+    assert mock_instant_sleep.sleep.mock_calls == [
+        call(lxd_instance.PRO_RETRY_BACKOFF * n)
+        for n in range(1, lxd_instance.PRO_MAX_RETRIES)
+    ]
 
 
 @pytest.mark.parametrize(
