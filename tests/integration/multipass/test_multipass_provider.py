@@ -59,6 +59,13 @@ def test_launched_environment(
 ):
     """Verify `launched_environment()` creates and starts an instance then stops
     the instance when the method loses context."""
+    if alias in (
+        BuilddBaseAlias.PLUCKY,
+        BuilddBaseAlias.QUESTING,
+        BuilddBaseAlias.STONKING,
+    ):
+        pytest.skip(reason=f"Multipass image for {alias.name} is not available")
+
     if sys.platform == "darwin" and alias == BuilddBaseAlias.NOBLE:
         pytest.skip(reason="Noble on MacOS are not available")
 
