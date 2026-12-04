@@ -240,6 +240,12 @@ class BuilddBase(Base[BuilddBaseAlias]):
             file_mode="0644",
         )
 
+        executor.push_file_io(
+            destination=pathlib.Path("/etc/apt/apt.conf.d/00retries"),
+            content=io.BytesIO(b'Acquire::Retries "3";\n'),
+            file_mode="0644",
+        )
+
         self._update_eol_sources(executor)
 
         try:
