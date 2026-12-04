@@ -226,6 +226,7 @@ exclude_patterns = [
     "README.md",  # Docs README
     "reuse",
 
+    ".venv",
     "venv",
 
     # These axes were empty, so hide their scaffolding for now
