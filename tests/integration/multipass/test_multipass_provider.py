@@ -21,6 +21,7 @@ import sys
 import pytest
 from craft_providers.bases.ubuntu import BuilddBase, BuilddBaseAlias
 from craft_providers.multipass import MultipassProvider, is_installed
+from craft_providers.util.os_release import parse_os_release
 
 
 @pytest.mark.slow
@@ -65,6 +66,13 @@ def test_launched_environment(
         BuilddBaseAlias.STONKING,
     ):
         pytest.skip(reason=f"Multipass image for {alias.name} is not available")
+
+    if (
+        sys.platform == "linux"
+        and parse_os_release().get("VERSION_CODENAME") == "focal"
+        and alias in (BuilddBaseAlias.RESOLUTE, BuilddBaseAlias.DEVEL)
+    ):
+        pytest.skip(reason=f"{alias.name} networking is not supported on Focal host")
 
     if sys.platform == "darwin" and alias == BuilddBaseAlias.NOBLE:
         pytest.skip(reason="Noble on MacOS are not available")
