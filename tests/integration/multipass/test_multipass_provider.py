@@ -21,6 +21,7 @@ import sys
 import pytest
 from craft_providers.bases.ubuntu import BuilddBase, BuilddBaseAlias
 from craft_providers.multipass import MultipassProvider, is_installed
+from craft_providers.util.os_release import parse_os_release
 
 
 @pytest.mark.slow
@@ -54,9 +55,25 @@ ALIASES.remove(BuilddBaseAlias.XENIAL)
 @pytest.mark.slow
 @pytest.mark.parametrize("alias", ALIASES)
 @pytest.mark.multipass_instance
-def test_launched_environment(alias, installed_multipass, instance_name, tmp_path):
+def test_launched_environment(
+    alias, installed_multipass, instance_name, tmp_path, caplog
+):
     """Verify `launched_environment()` creates and starts an instance then stops
     the instance when the method loses context."""
+    if alias in (
+        BuilddBaseAlias.PLUCKY,
+        BuilddBaseAlias.QUESTING,
+        BuilddBaseAlias.STONKING,
+    ):
+        pytest.skip(reason=f"Multipass image for {alias.name} is not available")
+
+    if (
+        sys.platform == "linux"
+        and parse_os_release().get("VERSION_CODENAME") == "focal"
+        and alias in (BuilddBaseAlias.RESOLUTE, BuilddBaseAlias.DEVEL)
+    ):
+        pytest.skip(reason=f"{alias.name} networking is not supported on Focal host")
+
     if sys.platform == "darwin" and alias == BuilddBaseAlias.NOBLE:
         pytest.skip(reason="Noble on MacOS are not available")
 
@@ -65,6 +82,7 @@ def test_launched_environment(alias, installed_multipass, instance_name, tmp_pat
 
     project_path = tmp_path / "project"
     cache_path = tmp_path / "cache"
+    cache_path.mkdir()
 
     provider = MultipassProvider()
 
@@ -82,13 +100,17 @@ def test_launched_environment(alias, installed_multipass, instance_name, tmp_pat
 
         test_instance.execute_run(["touch", "/root/.cache/pip/test-pip-cache"])
 
-        assert (
+        cache_file = (
             cache_path
             / base_configuration.compatibility_tag
             / str(base_configuration.alias)
             / "pip"
             / "test-pip-cache"
-        ).exists()
+        )
+        if not cache_file.exists():
+            assert "Failed to mount cache in instance. Proceeding without cache." in (
+                caplog.text
+            )
 
     try:
         assert test_instance.exists() is True

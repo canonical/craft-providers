@@ -427,6 +427,16 @@ def test_is_running_true(mock_multipass, instance):
     assert mock_multipass.mock_calls == [mock.call.info(instance_name="test-instance")]
 
 
+def test_is_running_delayed_shutdown(mock_multipass, instance):
+    mock_multipass.info.return_value = {
+        "info": {"test-instance": {"state": "Delayed Shutdown"}}
+    }
+
+    assert instance.is_running() is True
+
+    assert mock_multipass.mock_calls == [mock.call.info(instance_name="test-instance")]
+
+
 def test_launch(mock_multipass, instance):
     instance.launch(image="test-image")
 
