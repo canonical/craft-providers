@@ -456,7 +456,10 @@ class Base(ABC, Generic[_T_enum_co]):
 
         def check_network(timeout: float) -> None:
             self._execute_run(
-                command, executor=executor, check=True, timeout=0.1 * timeout
+                command,
+                executor=executor,
+                check=True,
+                timeout=max(5.0, 0.1 * timeout),
             )
 
         error = BaseConfigurationError(
