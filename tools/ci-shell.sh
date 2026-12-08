@@ -16,6 +16,8 @@ for i in "${@}"; do
 }")
 done
 
-sudo --preserve-env --preserve-env=PATH -- \
-  sudo --preserve-env --preserve-env=PATH --user "${USER}" --group lxd -- env -- \
+env_vars="$(compgen -e | paste -sd, -)"
+
+sudo --preserve-env="${env_vars}" -- \
+  sudo --preserve-env="${env_vars}" --user "${USER}" --group lxd -- env -- \
   "${shell_cmd[@]}"
