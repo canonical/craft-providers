@@ -40,7 +40,7 @@ dev = [
     "responses==0.25.3",
     "types-requests==2.32.0.20241016",
     "types-setuptools==75.2.0.20241019",
-    "types-pyyaml==6.0.12.20261122",
+    "types-pyyaml==6.0.12.20261206",
 ]
 lint = [
     "black==24.10.0",
