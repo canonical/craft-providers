@@ -22,6 +22,7 @@ from craft_providers.provider import Provider
 
 
 @pytest.mark.slow
+@pytest.mark.flaky(reruns=3, reruns_delay=5, only_rerun="NetworkError")
 def test_ubuntu_eol_sources(installed_lxd, instance_name, session_lxd_project, mocker):
     """Update EOL sources when setting up an Ubuntu instance."""
     # There are no working EOL buildd bases, so mock the base and use the error to validate the sources were updated.
