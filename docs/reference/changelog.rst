@@ -1,5 +1,19 @@
+.. meta::
+    :description: The changelog for Craft Providers. It lists the new features, bug fixes, and other changes in each release.
+
 Changelog
 *********
+
+.. _release-3.9.0:
+
+3.9.0 (unreleased)
+------------------
+
+New features:
+
+- Warn when ``timeout`` or ``check`` is passed to ``LXC.exec()`` or
+  ``Multipass.exec()`` with a runner other than ``subprocess.run``, which ignores
+  them.
 
 .. _release-3.8.3:
 
