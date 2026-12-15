@@ -18,6 +18,7 @@ import io
 import json
 import pathlib
 import subprocess
+import warnings
 from unittest import mock
 
 import packaging.version
@@ -169,6 +170,60 @@ def test_exec_error_with_check(fake_process):
 
     with pytest.raises(subprocess.CalledProcessError):
         Multipass().exec(command=["false"], instance_name="test-instance", check=True)
+
+
+@pytest.mark.parametrize(
+    ("exec_args", "ignored"),
+    [
+        ({"timeout": 10}, "timeout"),
+        ({"check": True}, "check"),
+        ({"timeout": 10, "check": True}, "timeout and check"),
+    ],
+)
+def test_exec_popen_warns_ignored_args(fake_process, exec_args, ignored):
+    fake_process.register_subprocess(
+        ["multipass", "exec", "test-instance", "--", "true"]
+    )
+
+    with pytest.warns(
+        UserWarning, match=f"^Ignoring {ignored}: only used when"
+    ) as record:
+        Multipass().exec(
+            command=["true"],
+            instance_name="test-instance",
+            runner=subprocess.Popen,
+            **exec_args,
+        )
+
+    # The warning points at the caller of exec(), not at exec() itself.
+    assert record[0].filename == __file__
+    assert len(fake_process.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("runner_name", "exec_args"),
+    [
+        ("Popen", {}),
+        ("Popen", {"timeout": None, "check": False}),
+        ("run", {"timeout": 10, "check": True}),
+    ],
+)
+def test_exec_no_warning(fake_process, runner_name, exec_args):
+    fake_process.register_subprocess(
+        ["multipass", "exec", "test-instance", "--", "true"]
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        Multipass().exec(
+            command=["true"],
+            instance_name="test-instance",
+            # Looked up here so the runner is the one fake_process patches.
+            runner=getattr(subprocess, runner_name),
+            **exec_args,
+        )
+
+    assert len(fake_process.calls) == 1
 
 
 def test_info(fake_process):

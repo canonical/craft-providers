@@ -30,6 +30,7 @@ import pathlib
 import shlex
 import subprocess
 import time
+import warnings
 from typing import IO, TYPE_CHECKING, Any, TypeVar, cast
 
 import packaging.version
@@ -128,8 +129,10 @@ class Multipass:
         :param runner: Execution function to invoke, e.g. subprocess.run or
             Popen.  First argument is finalized command with the attached
             kwargs.
-        :param timeout: Timeout (in seconds) for the command.
-        :param check: Raise an exception if the command fails.
+        :param timeout: Timeout (in seconds) for the command. Only used when
+            runner is subprocess.run.
+        :param check: Raise an exception if the command fails. Only used when
+            runner is subprocess.run.
         :param kwargs: Additional kwargs for runner.
 
         :returns: Runner's instance.
@@ -142,6 +145,18 @@ class Multipass:
         # Only subprocess.run supports timeout
         if runner is subprocess.run:
             return runner(final_cmd, timeout=timeout, check=check, **kwargs)  # type: ignore[return-value]
+
+        ignored: list[str] = []
+        if timeout is not None:
+            ignored.append("timeout")
+        if check:
+            ignored.append("check")
+        if ignored:
+            warnings.warn(
+                f"Ignoring {' and '.join(ignored)}: only used when the runner is "
+                f"subprocess.run, not {runner!r}.",
+                stacklevel=2,
+            )
 
         return runner(final_cmd, **kwargs)
 
