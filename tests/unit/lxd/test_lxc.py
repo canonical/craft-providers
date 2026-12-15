@@ -2535,6 +2535,80 @@ def test_launch_retry_start_error(fake_process, mock_instant_sleep, stderr):
     )
 
 
+@pytest.mark.parametrize(
+    "error_msg",
+    [
+        (
+            b"Error: Failed instance creation: Failed getting remote image info: "
+            b"Failed getting image: The requested image couldn't be found "
+            b'for fingerprint "core22"\n'
+        ),
+        b"Error: Failed instance creation: Failed transferring image: connection reset\n",
+        b"Error: Error transferring image: EOF\n",
+    ],
+)
+def test_launch_retry_transient_image_error_then_success(
+    fake_process, mock_instant_sleep, error_msg
+):
+    launch_cmd = [
+        "lxc",
+        "--project",
+        "test-project",
+        "launch",
+        "test-image-remote:test-image",
+        "test-remote:test-instance",
+        fake_process.any(),
+    ]
+    fake_process.register_subprocess(launch_cmd, returncode=1, stderr=error_msg)
+    fake_process.register_subprocess(launch_cmd, returncode=0)
+
+    LXC().launch(
+        instance_name="test-instance",
+        image="test-image",
+        image_remote="test-image-remote",
+        project="test-project",
+        remote="test-remote",
+    )
+
+    assert _verbs(fake_process) == ["launch", "launch"]
+    assert mock_instant_sleep.sleep.mock_calls == [call(lxc.START_RETRY_BACKOFF)]
+
+
+def test_launch_retry_transient_image_error_exhausted(fake_process, mock_instant_sleep):
+    launch_cmd = [
+        "lxc",
+        "--project",
+        "test-project",
+        "launch",
+        "test-image-remote:test-image",
+        "test-remote:test-instance",
+        fake_process.any(),
+    ]
+    for attempt in range(lxc.MAX_RETRIES):
+        fake_process.register_subprocess(
+            launch_cmd,
+            returncode=1,
+            stderr=f"Error: Failed getting remote image info attempt {attempt}".encode(),
+        )
+
+    with pytest.raises(LXDError) as exc_info:
+        LXC().launch(
+            instance_name="test-instance",
+            image="test-image",
+            image_remote="test-image-remote",
+            project="test-project",
+            remote="test-remote",
+        )
+
+    assert exc_info.value.brief == "Failed to launch instance 'test-instance'."
+    assert exc_info.value.details is not None
+    assert f"attempt {lxc.MAX_RETRIES - 1}" in exc_info.value.details
+    assert _verbs(fake_process) == ["launch"] * lxc.MAX_RETRIES
+    assert mock_instant_sleep.sleep.mock_calls == [
+        call(lxc.START_RETRY_BACKOFF * n) for n in range(1, lxc.MAX_RETRIES)
+    ]
+
+
 @pytest.mark.parametrize("action", ["start", "restart"])
 def test_start_retry_forkstart_then_success(fake_process, mock_instant_sleep, action):
     _register(fake_process, action, returncode=1, stderr=FORKSTART_STDERR)

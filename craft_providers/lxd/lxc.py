@@ -67,6 +67,13 @@ START_RETRY_POLL_TIMEOUT = 10.0
 # Seconds to wait before retrying a failed start, multiplied by the attempt number.
 START_RETRY_BACKOFF = 1.0
 
+# Error substrings from `lxc launch` that indicate a transient remote image fetch failure.
+_TRANSIENT_LAUNCH_IMAGE_ERRORS = (
+    "Failed getting remote image info",
+    "Failed transferring image",
+    "Error transferring image",
+)
+
 
 class StdinType(enum.Enum):
     """Mappings for input stream to pass to stdin for lxc commands."""
@@ -717,6 +724,28 @@ class LXC:
                 ),
             ) from error
 
+    def _retry_forkstart_launch(
+        self,
+        *,
+        instance_name: str,
+        project: str,
+        remote: str,
+    ) -> None:
+        """Recover from a launch that created the instance but failed in forkstart."""
+        # Creation succeeded, so retry starting rather than launching
+        # again, which would fail because the instance already exists.
+        self._wait_for_stopped(
+            instance_name=instance_name, project=project, remote=remote
+        )
+        time.sleep(START_RETRY_BACKOFF)
+        try:
+            self.start(instance_name=instance_name, project=project, remote=remote)
+        except LXDError as start_error:
+            raise LXDError(
+                brief=f"Failed to launch instance {instance_name!r}.",
+                details=start_error.details,
+            ) from start_error
+
     def launch(
         self,
         *,
@@ -781,23 +810,20 @@ class LXC:
                     retry_count,
                 )
                 logger.debug(str(error))
-                if "forkstart" in (error.stderr or b"").decode(errors="replace"):
-                    # Creation succeeded, so retry starting rather than launching
-                    # again, which would fail because the instance already exists.
-                    self._wait_for_stopped(
-                        instance_name=instance_name, project=project, remote=remote
+                stderr_text = (error.stderr or b"").decode(errors="replace")
+                if "forkstart" in stderr_text:
+                    self._retry_forkstart_launch(
+                        instance_name=instance_name,
+                        project=project,
+                        remote=remote,
                     )
-                    time.sleep(START_RETRY_BACKOFF)
-                    try:
-                        self.start(
-                            instance_name=instance_name, project=project, remote=remote
-                        )
-                    except LXDError as start_error:
-                        raise LXDError(
-                            brief=f"Failed to launch instance {instance_name!r}.",
-                            details=start_error.details,
-                        ) from start_error
                     return
+                if retry_count < MAX_RETRIES - 1 and any(
+                    msg in stderr_text for msg in _TRANSIENT_LAUNCH_IMAGE_ERRORS
+                ):
+                    retry_count += 1
+                    time.sleep(START_RETRY_BACKOFF * retry_count)
+                    continue
                 # Ignore first 3 failed "create" or "start" attempts that other craft-providers
                 # are creating the same instance.
                 # LXD: Instance is busy running a "create" or "start" operation

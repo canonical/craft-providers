@@ -427,6 +427,13 @@ def test_setup(
             "user": "root",
         },
         {
+            "destination": "/etc/apt/apt.conf.d/00retries",
+            "content": b'Acquire::Retries "3";\n',
+            "file_mode": "0644",
+            "group": "root",
+            "user": "root",
+        },
+        {
             "destination": "/etc/craft-instance.conf",
             "content": (f"compatibility_tag: {expected_tag}\nsetup: true\n").encode(),
             "file_mode": "0644",
