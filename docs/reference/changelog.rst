@@ -1,6 +1,17 @@
 Changelog
 *********
 
+.. _release-3.8.4:
+
+3.8.4 (unreleased)
+------------------
+
+Bug fixes:
+
+- Delete an LXD instance, or base instance, when its setup fails, instead of
+  stopping it. A stopped instance was marked as finished and later launches
+  reused it as if it were fully configured.
+
 .. _release-3.8.3:
 
 3.8.3 (2026-12-07)

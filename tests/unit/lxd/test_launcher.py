@@ -25,7 +25,8 @@ from unittest.mock import MagicMock, Mock, call
 import pytest
 from craft_providers import Base, Executor, ProviderError, bases, lxd
 from craft_providers.errors import BaseConfigurationError
-from craft_providers.lxd import LXDError, lxd_instance_status
+from craft_providers.lxd import LXDError, launcher, lxd_instance_status
+from craft_providers.lxd.lxd_instance_status import LXDInstanceState
 from freezegun import freeze_time
 from logassert import Exact
 
@@ -1483,7 +1484,7 @@ def test_instance_stopped_when_setup_fails(
     mock_platform,
     mock_timezone,
 ):
-    """Instance must be stopped when base_configuration.setup() raises an error.
+    """Instance must be deleted when base_configuration.setup() raises an error.
 
     Regression test for https://github.com/canonical/craft-providers/issues/757
     """
@@ -1502,9 +1503,10 @@ def test_instance_stopped_when_setup_fails(
             lxc=mock_lxc,
         )
 
-    # Assert the instance is stopped even though setup() raised, preventing it
-    # from being left running.
-    fake_instance.stop.assert_called_once()
+    # Assert the instance is deleted even though setup() raised, preventing it
+    # from being left running or reused.
+    fake_instance.delete.assert_called_once()
+    fake_instance.stop.assert_not_called()
 
 
 def test_base_instance_stopped_when_setup_fails(
@@ -1517,7 +1519,7 @@ def test_base_instance_stopped_when_setup_fails(
     mock_platform,
     mock_timezone,
 ):
-    """Base instance must be stopped when base_configuration.setup() raises an error.
+    """Base instance must be deleted when base_configuration.setup() raises an error.
 
     Regression test for https://github.com/canonical/craft-providers/issues/447
     """
@@ -1537,6 +1539,95 @@ def test_base_instance_stopped_when_setup_fails(
             lxc=mock_lxc,
         )
 
-    # Assert the base instance is stopped even though setup() raised, preventing
-    # it from being left running.
-    fake_base_instance.stop.assert_called_once()
+    # Assert the base instance is deleted even though setup() raised, preventing
+    # it from being left running or reused.
+    fake_base_instance.delete.assert_called_once()
+    fake_base_instance.stop.assert_not_called()
+
+
+def _stateful_lxd_instance(name, mocker):
+    """Return a real LXDInstance backed by a fake LXC that stores config keys."""
+    config: dict[str, str] = {}
+    fake_lxc = MagicMock(spec=lxd.LXC)
+    fake_lxc.config_get.side_effect = lambda **kw: config.get(kw["key"], "")
+    fake_lxc.config_set.side_effect = lambda **kw: config.__setitem__(
+        kw["key"], kw["value"]
+    )
+    fake_lxc.info.return_value = {"Status": "STOPPED"}
+    lxd_instance = lxd.LXDInstance(
+        name=name,
+        project="test-project",
+        remote="test-remote",
+        lxc=fake_lxc,
+        client=MagicMock(),
+    )
+    mocker.patch.object(lxd_instance, "launch")
+    mocker.patch.object(lxd_instance, "exists", return_value=True)
+    mocker.patch.object(
+        lxd_instance, "_get_state", return_value=LXDInstanceState.STOPPED
+    )
+    return lxd_instance, fake_lxc, config
+
+
+def test_failed_base_setup_does_not_mark_base_instance_finished(
+    fake_instance, mock_base_configuration, mocker
+):
+    """A base instance whose setup failed must not be reported as ready.
+
+    Regression test for https://github.com/canonical/craft-providers/issues/1060
+    """
+    base_instance, fake_lxc, config = _stateful_lxd_instance("base-instance", mocker)
+    mock_base_configuration.setup.side_effect = BaseConfigurationError(
+        brief="apt-get update failed"
+    )
+
+    with pytest.raises(BaseConfigurationError):
+        launcher._create_instance(
+            instance=fake_instance,
+            base_instance=base_instance,
+            base_configuration=mock_base_configuration,
+            image_name="image-name",
+            image_remote="image-remote",
+            ephemeral=False,
+            map_user_uid=False,
+            uid=None,
+            gid=None,
+            project="test-project",
+            remote="test-remote",
+            lxc=fake_lxc,
+        )
+
+    # The next launch() would accept a stopped instance marked FINISHED as ready.
+    # A failed base instance must be deleted and never carry that marker.
+    fake_lxc.delete.assert_called_once()
+    assert config.get("user.craft_providers.status") != "FINISHED"
+
+
+def test_failed_setup_does_not_mark_instance_finished(mock_base_configuration, mocker):
+    """An instance whose setup failed must not be reported as ready.
+
+    Regression test for https://github.com/canonical/craft-providers/issues/1060
+    """
+    instance, fake_lxc, config = _stateful_lxd_instance("test-instance", mocker)
+    mock_base_configuration.setup.side_effect = BaseConfigurationError(
+        brief="apt-get update failed"
+    )
+
+    with pytest.raises(BaseConfigurationError):
+        launcher._create_instance(
+            instance=instance,
+            base_instance=None,
+            base_configuration=mock_base_configuration,
+            image_name="image-name",
+            image_remote="image-remote",
+            ephemeral=False,
+            map_user_uid=False,
+            uid=None,
+            gid=None,
+            project="test-project",
+            remote="test-remote",
+            lxc=fake_lxc,
+        )
+
+    fake_lxc.delete.assert_called_once()
+    assert config.get("user.craft_providers.status") != "FINISHED"
