@@ -309,25 +309,30 @@ def test_setup(
         fake_process.register_subprocess(
             [*DEFAULT_FAKE_CMD, "mkdir", "-p", "/etc/systemd/system/snapd.service.d"]
         )
-    fake_process.register_subprocess(
-        [*DEFAULT_FAKE_CMD, "apt-get", "install", "-y", "snapd"]
-    )
-    fake_process.register_subprocess(
-        [*DEFAULT_FAKE_CMD, "systemctl", "start", "snapd.socket"]
-    )
-    fake_process.register_subprocess(
-        [*DEFAULT_FAKE_CMD, "systemctl", "restart", "snapd.service"]
-    )
-    fake_process.register_subprocess(
-        [*DEFAULT_FAKE_CMD, "snap", "wait", "system", "seed.loaded"]
-    )
-    fake_process.register_subprocess([*DEFAULT_FAKE_CMD, "snap", "refresh", "--hold"])
-    fake_process.register_subprocess(
-        [*DEFAULT_FAKE_CMD, "snap", "watch", "--last=auto-refresh?"]
-    )
-    fake_process.register_subprocess(
-        [*DEFAULT_FAKE_CMD, "snap", "set", "system", "proxy.http=http://foo.bar:8080"]
-    )
+    if alias <= ubuntu.BuilddBaseAlias.FOCAL:
+        for cmd in [
+            [*DEFAULT_FAKE_CMD, "test", "-f", "/etc/apparmor/parser.conf"],
+            [
+                *DEFAULT_FAKE_CMD,
+                "sh",
+                "-c",
+                (
+                    "grep -qxF 'Optimize=no-diff-encode' /etc/apparmor/parser.conf "
+                    "|| printf '\\nOptimize=no-diff-encode\\n' >> /etc/apparmor/parser.conf"
+                ),
+            ],
+        ]:
+            fake_process.register_subprocess(cmd)
+    for cmd in [
+        [*DEFAULT_FAKE_CMD, "apt-get", "install", "-y", "snapd"],
+        [*DEFAULT_FAKE_CMD, "systemctl", "start", "snapd.socket"],
+        [*DEFAULT_FAKE_CMD, "systemctl", "restart", "snapd.service"],
+        [*DEFAULT_FAKE_CMD, "snap", "wait", "system", "seed.loaded"],
+        [*DEFAULT_FAKE_CMD, "snap", "refresh", "--hold"],
+        [*DEFAULT_FAKE_CMD, "snap", "watch", "--last=auto-refresh?"],
+        [*DEFAULT_FAKE_CMD, "snap", "set", "system", "proxy.http=http://foo.bar:8080"],
+    ]:
+        fake_process.register_subprocess(cmd)
     fake_process.register_subprocess(
         [*DEFAULT_FAKE_CMD, "snap", "unset", "system", "proxy.http"]
     )
@@ -417,6 +422,13 @@ def test_setup(
         {
             "destination": "/etc/apt/apt.conf.d/00update-errors",
             "content": b'APT::Update::Error-Mode "any";\n',
+            "file_mode": "0644",
+            "group": "root",
+            "user": "root",
+        },
+        {
+            "destination": "/etc/apt/apt.conf.d/00retries",
+            "content": b'Acquire::Retries "3";\n',
             "file_mode": "0644",
             "group": "root",
             "user": "root",
@@ -963,6 +975,119 @@ def test_setup_snapd_failures(fake_process, fake_executor):
     )
 
     with pytest.raises(BaseConfigurationError, match="Failed to setup snapd."):
+        base_config._setup_snapd(executor=fake_executor)
+
+
+@pytest.mark.usefixtures("stub_verify_network")
+def test_setup_snapd_jammy_skips_apparmor_parser_conf(fake_process, fake_executor):
+    base_config = ubuntu.BuilddBase(alias=ubuntu.BuilddBaseAlias.JAMMY)
+    install_cmd = [*DEFAULT_FAKE_CMD, "apt-get", "install", "-y", "snapd"]
+    fake_process.register_subprocess(install_cmd, returncode=0)
+
+    base_config._setup_snapd(executor=fake_executor)
+
+    assert install_cmd in fake_process.calls
+    assert not any("parser.conf" in str(cmd) for cmd in fake_process.calls)
+
+
+@pytest.mark.parametrize(
+    "alias",
+    [
+        ubuntu.BuilddBaseAlias.XENIAL,
+        ubuntu.BuilddBaseAlias.BIONIC,
+        ubuntu.BuilddBaseAlias.FOCAL,
+    ],
+)
+@pytest.mark.usefixtures("stub_verify_network")
+def test_setup_snapd_focal_and_earlier_configures_apparmor_parser_conf(
+    fake_process, fake_executor, alias
+):
+    base_config = ubuntu.BuilddBase(alias=alias)
+    fake_process.register_subprocess(
+        [*DEFAULT_FAKE_CMD, "test", "-f", "/etc/apparmor/parser.conf"],
+        returncode=0,
+    )
+    parser_conf_cmd = [
+        *DEFAULT_FAKE_CMD,
+        "sh",
+        "-c",
+        (
+            "grep -qxF 'Optimize=no-diff-encode' /etc/apparmor/parser.conf "
+            "|| printf '\\nOptimize=no-diff-encode\\n' >> /etc/apparmor/parser.conf"
+        ),
+    ]
+    fake_process.register_subprocess(parser_conf_cmd, returncode=0)
+    install_cmd = [*DEFAULT_FAKE_CMD, "apt-get", "install", "-y", "snapd"]
+    fake_process.register_subprocess(install_cmd, returncode=0)
+
+    base_config._setup_snapd(executor=fake_executor)
+
+    assert parser_conf_cmd in fake_process.calls
+    assert install_cmd in fake_process.calls
+    assert fake_process.calls.index(parser_conf_cmd) < fake_process.calls.index(
+        install_cmd
+    )
+
+
+@pytest.mark.usefixtures("stub_verify_network")
+def test_setup_snapd_focal_installs_apparmor_when_parser_conf_missing(
+    fake_process, fake_executor
+):
+    base_config = ubuntu.BuilddBase(alias=ubuntu.BuilddBaseAlias.FOCAL)
+    fake_process.register_subprocess(
+        [*DEFAULT_FAKE_CMD, "test", "-f", "/etc/apparmor/parser.conf"],
+        returncode=1,
+    )
+    install_apparmor_cmd = [*DEFAULT_FAKE_CMD, "apt-get", "install", "-y", "apparmor"]
+    fake_process.register_subprocess(install_apparmor_cmd, returncode=0)
+    parser_conf_cmd = [
+        *DEFAULT_FAKE_CMD,
+        "sh",
+        "-c",
+        (
+            "grep -qxF 'Optimize=no-diff-encode' /etc/apparmor/parser.conf "
+            "|| printf '\\nOptimize=no-diff-encode\\n' >> /etc/apparmor/parser.conf"
+        ),
+    ]
+    fake_process.register_subprocess(parser_conf_cmd, returncode=0)
+    fake_process.register_subprocess(
+        [*DEFAULT_FAKE_CMD, "apt-get", "install", "-y", "snapd"],
+        returncode=0,
+    )
+
+    base_config._setup_snapd(executor=fake_executor)
+
+    assert install_apparmor_cmd in fake_process.calls
+    assert parser_conf_cmd in fake_process.calls
+    assert fake_process.calls.index(install_apparmor_cmd) < fake_process.calls.index(
+        parser_conf_cmd
+    )
+
+
+@pytest.mark.usefixtures("stub_verify_network")
+def test_setup_snapd_focal_parser_conf_failure_raises(fake_process, fake_executor):
+    base_config = ubuntu.BuilddBase(alias=ubuntu.BuilddBaseAlias.FOCAL)
+    fake_process.register_subprocess(
+        [*DEFAULT_FAKE_CMD, "test", "-f", "/etc/apparmor/parser.conf"],
+        returncode=0,
+    )
+    fake_process.register_subprocess(
+        [
+            *DEFAULT_FAKE_CMD,
+            "sh",
+            "-c",
+            (
+                "grep -qxF 'Optimize=no-diff-encode' /etc/apparmor/parser.conf "
+                "|| printf '\\nOptimize=no-diff-encode\\n' >> /etc/apparmor/parser.conf"
+            ),
+        ],
+        returncode=1,
+    )
+
+    with pytest.raises(
+        BaseConfigurationError,
+        match="Failed to configure AppArmor parser.",
+    ):
         base_config._setup_snapd(executor=fake_executor)
 
 
@@ -1672,6 +1797,53 @@ def test_execute_run_bad_check_verifynetwork_combination(fake_executor):
         base_config._execute_run(
             ["cmd"], executor=fake_executor, check=False, verify_network=True
         )
+
+
+def test_execute_run_logs_output_at_debug(fake_executor, fake_process, logs):
+    """_execute_run() should log command stdout at debug level.
+
+    Regression test for https://github.com/canonical/craft-providers/issues/250
+    """
+    base_config = ubuntu.BuilddBase(alias=ubuntu.BuilddBaseAlias.JAMMY)
+    command = ["the", "command"]
+    fake_process.register_subprocess(
+        [*DEFAULT_FAKE_CMD, *command],
+        returncode=0,
+        stdout=b"important command output",
+    )
+
+    base_config._execute_run(command, executor=fake_executor)
+
+    assert "important command output" in logs.debug
+
+
+def test_execute_run_output_included_in_error_details(fake_executor, fake_process):
+    """When a subprocess fails, its stdout must appear in the error details.
+
+    Regression test for https://github.com/canonical/craft-providers/issues/250
+    """
+    base_config = ubuntu.BuilddBase(alias=ubuntu.BuilddBaseAlias.JAMMY)
+
+    fake_process.register_subprocess(
+        [*DEFAULT_FAKE_CMD, "cat", "/etc/os-release"],
+        stdout="UBUNTU_CODENAME=jammy",
+    )
+    fake_process.register_subprocess(
+        [*DEFAULT_FAKE_CMD, "apt-get", "update"],
+        returncode=100,
+        stdout=b"Err:1 http://archive.ubuntu.com/ubuntu jammy InRelease\n  Connection refused",
+    )
+    fake_process.register_subprocess(
+        [*DEFAULT_FAKE_CMD, "bash", "-c", "exec 3<> /dev/tcp/snapcraft.io/443"],
+    )
+
+    with pytest.raises(BaseConfigurationError) as exc_info:
+        base_config._pre_setup_packages(executor=fake_executor)
+
+    assert "Connection refused" in str(exc_info.value), (
+        "stdout from the failed subprocess must appear in the error details "
+        "so the user knows why apt-get update failed"
+    )
 
 
 @pytest.mark.usefixtures("stub_verify_network")
