@@ -17,6 +17,7 @@
 import pathlib
 import re
 import subprocess
+import warnings
 from textwrap import dedent
 from unittest.mock import call
 
@@ -612,6 +613,60 @@ def test_exec_error(fake_process):
             command=["/bin/false"],
             check=True,
         )
+
+
+@pytest.mark.parametrize(
+    ("exec_args", "ignored"),
+    [
+        ({"timeout": 10}, "timeout"),
+        ({"check": True}, "check"),
+        ({"timeout": 10, "check": True}, "timeout and check"),
+    ],
+)
+def test_exec_popen_warns_ignored_args(fake_process, exec_args, ignored):
+    fake_process.register_subprocess(
+        ["lxc", "--project", "default", "exec", "local:test-instance", "--", "true"],
+    )
+
+    with pytest.warns(
+        UserWarning, match=f"^Ignoring {ignored}: only used when"
+    ) as record:
+        LXC().exec(
+            instance_name="test-instance",
+            command=["true"],
+            runner=subprocess.Popen,
+            **exec_args,
+        )
+
+    # The warning points at the caller of exec(), not at exec() itself.
+    assert record[0].filename == __file__
+    assert len(fake_process.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("runner_name", "exec_args"),
+    [
+        ("Popen", {}),
+        ("Popen", {"timeout": None, "check": False}),
+        ("run", {"timeout": 10, "check": True}),
+    ],
+)
+def test_exec_no_warning(fake_process, runner_name, exec_args):
+    fake_process.register_subprocess(
+        ["lxc", "--project", "default", "exec", "local:test-instance", "--", "true"],
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        LXC().exec(
+            instance_name="test-instance",
+            command=["true"],
+            # Looked up here so the runner is the one fake_process patches.
+            runner=getattr(subprocess, runner_name),
+            **exec_args,
+        )
+
+    assert len(fake_process.calls) == 1
 
 
 def test_file_pull(fake_process, tmp_path):

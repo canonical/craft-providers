@@ -29,6 +29,7 @@ import shlex
 import subprocess
 import threading
 import time
+import warnings
 from collections import deque
 from datetime import datetime, timezone
 from typing import (
@@ -521,8 +522,10 @@ class LXC:
         :param runner: Execution function to invoke, e.g. subprocess.run or
             Popen.  First argument is finalized command with the attached
             kwargs.
-        :param timeout: Timeout (in seconds) for the command.
-        :param check: Raise an exception if the command fails.
+        :param timeout: Timeout (in seconds) for the command. Only used when
+            runner is subprocess.run.
+        :param check: Raise an exception if the command fails. Only used when
+            runner is subprocess.run.
         :param kwargs: Additional kwargs for runner.
 
         :returns: Runner's instance.
@@ -549,6 +552,18 @@ class LXC:
 
         if runner is subprocess.run:
             return runner(final_cmd, timeout=timeout, check=check, **kwargs)
+
+        ignored: list[str] = []
+        if timeout is not None:
+            ignored.append("timeout")
+        if check:
+            ignored.append("check")
+        if ignored:
+            warnings.warn(
+                f"Ignoring {' and '.join(ignored)}: only used when the runner is "
+                f"subprocess.run, not {runner!r}.",
+                stacklevel=2,
+            )
 
         return runner(final_cmd, **kwargs)
 
